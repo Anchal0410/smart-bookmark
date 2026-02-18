@@ -9,7 +9,7 @@ A simple, private bookmark manager built with **Next.js (App Router)**, **Supaba
 
 ### Live Demo
 
-- **Vercel URL**: _add your deployed URL here (e.g. `https://smart-bookmark-app.vercel.app`)_
+- **Vercel URL**: [`https://smart-bookmark-nine-gamma.vercel.app/`](https://smart-bookmark-nine-gamma.vercel.app/)
 - **GitHub Repo**: _add your public repo URL here_
 
 ---
@@ -125,17 +125,23 @@ Visit `http://localhost:3000` and log in with Google.
 
 ### Problems I Ran Into & How I Solved Them
 
-- **Handling the React Compiler prompt in create-next-app**  
-  The latest `create-next-app` asks whether to enable React Compiler, which would normally block non-interactive execution. Passing the `--no-react-compiler` and `--yes` flags to `create-next-app` makes the scaffold fully non-interactive and avoids the prompt.
+- **Getting Google/GitHub OAuth working end‑to‑end**  
+  Initially I kept getting `{"code":400,"error_code":"validation_failed","msg":"Unsupported provider: provider is not enabled"}` when clicking “Continue with Google”. The fix was to **enable and fully configure the providers in Supabase** (Authentication → Providers → Google/GitHub) with the correct Client ID/Secret from Google Cloud / GitHub Developer Settings, and to use the Supabase‑provided callback URL `https://<PROJECT_REF>.supabase.co/auth/v1/callback` in those dashboards.
 
-- **Keeping bookmarks private per user**  
-  Merely filtering by `user_id` in the frontend is not enough. I added **Row Level Security** policies on the `bookmarks` table so Supabase itself enforces that `auth.uid() = user_id` for `select`, `insert`, and `delete`, which prevents cross-user access even if someone tampers with the client.
+- **Exchanging the OAuth code for a session in the App Router**  
+  Logging in redirected back to the app but there was no active session. I added an **auth callback route** at `app/auth/callback/route.ts` that reads the `code` query param and calls `supabase.auth.exchangeCodeForSession(code)` using a server‑side Supabase client from `@supabase/ssr`, then redirects back to `/`. This writes the session cookie on the server so the browser client can pick it up.
 
-- **Receiving realtime updates only for the current user's data**  
-  Subscribing to all changes on the `bookmarks` table could leak information about other users. The realtime channel uses a `filter: 'user_id=eq.${user.id}'` so only events for the authenticated user are delivered, and RLS adds an additional server-side safety net.
+- **Making Supabase client work with Next.js 16 cookies**  
+  Next.js 16 uses an **async `cookies()` API**, which broke the usual Supabase SSR client examples. I wrapped `cookies()` in an `async createClient()` helper (`src/lib/supabase/server.ts`) and wired its `cookies.getAll` / `cookies.setAll` to the Supabase `createServerClient`, catching errors where cookies can’t be set (e.g. some server component contexts).
 
-- **Managing auth state in the Next.js App Router**  
-  Auth and Supabase client calls must run on the client side to avoid `window`-related errors. The home page is a `"use client"` component that initializes Supabase auth via `supabase.auth.getSession()` and `onAuthStateChange`, and it clears in-memory bookmarks on logout so the UI always reflects the correct user.
+- **Avoiding duplicate entries with Realtime + optimistic updates**  
+  After I added optimistic UI updates (immediately inserting/deleting from local state) on top of Supabase Realtime, my own inserts started appearing **twice**: once from the optimistic update and once from the Realtime `INSERT` event. I fixed this by making the Realtime `INSERT` handler **skip** adding a bookmark if its `id` is already present in state.
+
+- **Making the UI feel instant while still using Realtime**  
+  Relying purely on Realtime made new bookmarks and deletions feel laggy. I changed the add/delete handlers to update React state **optimistically** (add/remove in memory right away) while still listening to Realtime to keep multiple tabs in sync and to reconcile any later changes from the database.
+
+- **Adding simple pagination without complicating the data layer**  
+  I wanted to show only three bookmarks per page without rewriting the Supabase queries. Instead of server‑side pagination, I kept fetching all of the user’s bookmarks and implemented **client‑side pagination**: a `BOOKMARKS_PER_PAGE` constant, `currentPage` state, and a `paginatedBookmarks` slice, along with Previous/Next buttons and a “Page X of Y” indicator.
 
 ---
 
